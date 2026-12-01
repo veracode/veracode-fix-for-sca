@@ -38972,6 +38972,7 @@ function logFileContents(label, filePath) {
  * Collects the unique fix_id values from results.json. fix_id is a per-finding field
  * (findings[].fix_id) that veracode-github-app only sets on the findings the user requested,
  * so findings without it are skipped.
+ * 
  */
 function extractResultsFixIds(resultsJson) {
   const fixIds = new Set();
