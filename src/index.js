@@ -4,8 +4,10 @@ const path = require('path');
 const github = require('@actions/github');
 const setupAstGrep = require('./setup-ast-grep');
 const runFixSca = require('./run-fix-sca');
+const runFixSast = require('./run-fix-sast');
 const createPr = require('./create-pr');
 const uploadPrComment = require('./upload-pr-comment');
+const fetchSastResultsBlob = require('./fetch-sast-results');
 
 async function main() {
   try {
@@ -17,13 +19,21 @@ async function main() {
     const prNumber = core.getInput('pr-number');
     const fnfFeatureFlag = core.getInput('fnf-feature-flag');
     const fixScaParams = core.getInput('fix-sca-params');
+    const fixSastParams = core.getInput('fix-sast-params');
+    const resultsBlobSha = core.getInput('results-blob-sha');
+
+    // Determine if this is SAST or SCA fix
+    const isSastFix = fixSastParams && fixSastParams.includes('SAST-');
+    let paramsToUse = isSastFix ? fixSastParams : fixScaParams;
+
+
 
     // Nested: client_payload allows only 10 top-level properties
     const correlationId = github.context.payload.client_payload?.user_config?.correlation_id;
 
     const workspaceDir = process.env.GITHUB_WORKSPACE;
     const statusFilePath = path.join(workspaceDir, 'source-code', 'sca-fix-status');
-    const actionPath = `${__dirname}/..`
+    const actionPath = `${__dirname}/..`;
     const sourceCodeDir = path.join(workspaceDir, 'source-code');
 
     core.info('Starting Veracode Fix for SCA action...');
@@ -35,26 +45,44 @@ async function main() {
     core.info('Setting up ast-grep...');
     await setupAstGrep(actionPath);
 
-    // Run Fix for SCA
-    core.info('Running Fix for SCA...');
-    let fixScaOutput;
-    try {
-      fixScaOutput = await runFixSca(workspaceDir, actionPath, fixScaParams, enableFnf, correlationId);
-    } catch (fixScaError) {
-      core.error(`Fix for SCA failed: ${fixScaError.message}`);
-      core.setOutput('run-next-step', 'false');
-      throw fixScaError;
+    let fixOutput = null;
+
+    core.info('Running Fix for On the basis of comment...');
+    if (isSastFix) {
+      // Materialize the enriched results.json (full 1-results.json + fix_id) from the git
+      // blob dispatched by veracode-github-app. Skipped if no blob SHA was provided, in
+      // which case results.json is expected to already exist in veracode_artifact_directory.
+      if (resultsBlobSha) {
+        await fetchSastResultsBlob(workspaceDir, repository, githubToken, githubApiUrl, resultsBlobSha);
+      } else {
+        core.warning('No results-blob-sha provided; expecting results.json to already exist in veracode_artifact_directory');
+      }
+
+      core.info('Running SAST Fix...');
+      fixOutput = await runFixSast(workspaceDir, actionPath, paramsToUse, sourceCodeDir);
+      core.info(`SAST Fix Result: hasChanges=${fixOutput.hasChanges}, hasReport=${!!fixOutput.reportContent}`);
+    } else {
+      try {
+        fixOutput = await runFixSca(workspaceDir, actionPath, fixScaParams, enableFnf, correlationId);
+      } catch (fixScaError) {
+        core.error(`Fix for SCA failed: ${fixScaError.message}`);
+        core.setOutput('run-next-step', 'false');
+        throw fixScaError;
+      }
+      // Fire-and-forget mode: exit early, backend handles everything
+      if (fixOutput.fireAndForget) {
+        return;
+      }
     }
 
-    // Fire-and-forget mode: exit early, backend handles everything
-    if (fixScaOutput.fireAndForget) {
-      return;
-    }
-
-    // Polling mode: check for changes and create PR if needed
-    if (!fixScaOutput.hasChanges) {
+    if (!fixOutput.hasChanges) {
       core.info('No changes detected. Skipping PR creation.');
-      fs.writeFileSync(statusFilePath, 'NO_CHANGES_DETECTED');
+      fs.writeFileSync(statusFilePath, 'NO_CHANGES_DETECTED', null, 2);
+      // For SAST: still post a comment with the fix report so the user sees the outcome
+      // even when no code changes were produced.
+      if (isSastFix && fixOutput.reportContent) {
+        await uploadPrComment(workspaceDir, repository, prNumber, githubToken, githubApiUrl, sourceCodeDir, true);
+      }
       return;
     }
 
@@ -66,7 +94,8 @@ async function main() {
       branch,
       githubToken,
       githubApiUrl,
-      sourceCodeDir
+      sourceCodeDir,
+      isSastFix
     );
 
     // Post PR comment on original PR
@@ -76,10 +105,14 @@ async function main() {
       repository,
       prNumber,
       githubToken,
-      githubApiUrl
+      githubApiUrl,
+      sourceCodeDir,
+      isSastFix,
+      prCreateOutput?.prResponse?.number,
+      prCreateOutput?.prResponse?.html_url
     );
 
-    core.info('Veracode Fix for SCA action completed successfully.');
+    core.info('Veracode Fix action completed successfully.');
   } catch (error) {
     core.setFailed(error.message);
     process.exit(1);
