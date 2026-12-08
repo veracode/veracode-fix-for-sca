@@ -39205,6 +39205,7 @@ const exec = __nccwpck_require__(5236);
 // Printed by the CLI only in fire-and-forget mode
 const FNF_MARKERS = [
   'Fix for SCA job(s) submitted to backend',
+  'Fix for SAST job(s) submitted to backend',
   'Building GitHubContext for FNF callback',
 ];
 
