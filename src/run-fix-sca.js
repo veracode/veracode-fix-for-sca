@@ -183,3 +183,4 @@ async function runFixSca(workspaceDir, actionPath, fixScaParams, enableFnf = fal
 }
 
 module.exports = runFixSca;
+module.exports.FNF_MARKERS = FNF_MARKERS;

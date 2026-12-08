@@ -59,7 +59,10 @@ async function main() {
       }
 
       core.info('Running SAST Fix...');
-      fixOutput = await runFixSast(workspaceDir, actionPath, paramsToUse, sourceCodeDir);
+      fixOutput = await runFixSast(workspaceDir, actionPath, paramsToUse, sourceCodeDir, enableFnf, correlationId);
+      if (fixOutput.fireAndForget) {
+        return;
+      }
       core.info(`SAST Fix Result: hasChanges=${fixOutput.hasChanges}, hasReport=${!!fixOutput.reportContent}`);
     } else {
       try {

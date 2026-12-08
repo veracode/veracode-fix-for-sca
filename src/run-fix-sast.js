@@ -3,6 +3,7 @@ const path = require('path');
 const os = require('os');
 const core = require('@actions/core');
 const exec = require('@actions/exec');
+const { FNF_MARKERS } = require('./run-fix-sca');
 
 /**
  * Logs a file's exact, unmodified contents inside a collapsible log group.
@@ -54,7 +55,7 @@ function logResultsFixIds(resultsFilePath) {
   }
 }
 
-async function runFixSast(workspaceDir, actionPath, fixScaParams, sourceCodeDir) {
+async function runFixSast(workspaceDir, actionPath, fixScaParams, sourceCodeDir, enableFnf = false, correlationId = null) {
   try {
     // Pass the downloaded SAST results from the GitHub workspace to the CLI.
     const resultsFilePath = path.join(workspaceDir, 'veracode_artifact_directory', 'results.json');
@@ -109,10 +110,33 @@ async function runFixSast(workspaceDir, actionPath, fixScaParams, sourceCodeDir)
 
     // @actions/exec forwards CLI stdout and stderr to the GitHub Actions log.
     core.info(`Running: ${veracodeBinary} ${args.join(' ')}`);
+
+    // Pass GitHub context via environment variables for fire-and-forget callback
+    const env = { ...process.env };
+    if (enableFnf) {
+      env.FNF_FEATURE_FLAG = 'true';
+      env.CORRELATION_ID = correlationId;
+    }
+
+    let cliOutput = '';
     await exec.exec(veracodeBinary, args, {
-      env: { ...process.env },
+      env: env,
       cwd: sourceCodeDir,
+      listeners: {
+        stdout: (data) => {
+          cliOutput += data.toString();
+        },
+        stderr: (data) => {
+          cliOutput += data.toString();
+        }
+      },
     });
+
+    // Fire-and-forget mode: backend handles job polling, PR creation, etc.
+    if (FNF_MARKERS.some((marker) => cliOutput.includes(marker))) {
+      core.setOutput('run-next-step', 'false');
+      return { hasChanges: false, fireAndForget: true };
+    }
 
     core.info(`CLI execution completed. Checking for changes in source code directory: ${sourceCodeDir}`);
 
