@@ -3,6 +3,32 @@ const path = require('path');
 const os = require('os');
 const core = require('@actions/core');
 const exec = require('@actions/exec');
+const https = require('https');
+
+async function downloadFile(url, destPath) {
+  return new Promise((resolve, reject) => {
+    const file = fs.createWriteStream(destPath);
+    https.get(url, (response) => {
+      if (response.statusCode === 302 || response.statusCode === 301) {
+        // Follow redirect
+        downloadFile(response.headers.location, destPath).then(resolve).catch(reject);
+        return;
+      }
+      if (response.statusCode !== 200) {
+        reject(new Error(`Download failed with status ${response.statusCode}`));
+        return;
+      }
+      response.pipe(file);
+      file.on('finish', () => {
+        file.close();
+        resolve();
+      });
+    }).on('error', (err) => {
+      fs.unlink(destPath, () => {});
+      reject(err);
+    });
+  });
+}
 
 async function setupVeracodeCli() {
   try {
@@ -17,52 +43,70 @@ async function setupVeracodeCli() {
     core.info(`Veracode CLI directory: ${cliDir}`);
 
     // Determine which binary to download based on platform
-    const tarFileName = 'veracode-cli_2.58.0_linux_x86.tar.gz';
-    const zipFileName = 'veracode-cli_2.58.0_windows_x86.zip';
-    const fileName = isWindows ? zipFileName : tarFileName;
+    const fileName = isWindows ? 'veracode-cli_2.58.0_windows_x86.zip' : 'veracode-cli_2.58.0_linux_x86.tar.gz';
+    const destCliFile = path.join(cliDir, fileName);
 
-    // Clone the main veracode repo to get the CLI files
-    core.info(`Cloning Veracode repo to get CLI binaries...`);
-    const tempRepoDir = path.join(os.tmpdir(), 'veracode-repo');
+    // Download CLI binary from GitHub raw content
+    const downloadUrl = `https://raw.githubusercontent.com/AnjiOrg/veracode/main/helper/cli/${fileName}`;
 
-    if (fs.existsSync(tempRepoDir)) {
+    core.info(`Downloading Veracode CLI from ${downloadUrl}...`);
+    try {
+      await downloadFile(downloadUrl, destCliFile);
+      core.info(`Downloaded ${fileName}`);
+    } catch (downloadError) {
+      core.warning(`Direct download failed: ${downloadError.message}. Trying git clone...`);
+
+      // Fallback: clone with git
+      const tempRepoDir = path.join(os.tmpdir(), 'veracode-repo');
+      if (fs.existsSync(tempRepoDir)) {
+        fs.rmSync(tempRepoDir, { recursive: true, force: true });
+      }
+
+      const githubToken = process.env.GITHUB_TOKEN;
+      const repoUrl = githubToken
+        ? `https://x-access-token:${githubToken}@github.com/AnjiOrg/veracode.git`
+        : 'https://github.com/AnjiOrg/veracode.git';
+
+      core.info('Cloning veracode repository...');
+      let gitOutput = '';
+      await exec.exec('git', ['clone', '--depth', '1', '--filter=blob:none', '--sparse', repoUrl, tempRepoDir], {
+        cwd: os.tmpdir(),
+        listeners: {
+          stderr: (data) => {
+            gitOutput += data.toString();
+          }
+        },
+        ignoreReturnCode: true
+      });
+
+      await exec.exec('git', ['sparse-checkout', 'set', 'helper/cli'], {
+        cwd: tempRepoDir,
+        ignoreReturnCode: true
+      });
+
+      const sourceCliFile = path.join(tempRepoDir, 'helper', 'cli', fileName);
+      if (!fs.existsSync(sourceCliFile)) {
+        throw new Error(`CLI file not found at ${sourceCliFile}. Git output: ${gitOutput}`);
+      }
+
+      fs.copyFileSync(sourceCliFile, destCliFile);
       fs.rmSync(tempRepoDir, { recursive: true, force: true });
     }
 
-    // Clone with sparse checkout to get only helper/cli folder
-    await exec.exec('git', ['clone', '--depth', '1', '--filter=blob:none', '--sparse',
-      'https://github.com/AnjiOrg/veracode.git', tempRepoDir], {
-      cwd: os.tmpdir()
-    });
-
-    await exec.exec('git', ['sparse-checkout', 'set', 'helper/cli'], {
-      cwd: tempRepoDir
-    });
-
-    const sourceCliFile = path.join(tempRepoDir, 'helper', 'cli', fileName);
-
-    if (!fs.existsSync(sourceCliFile)) {
-      throw new Error(`CLI file not found at ${sourceCliFile}`);
+    if (!fs.existsSync(destCliFile)) {
+      throw new Error(`Failed to obtain CLI file at ${destCliFile}`);
     }
 
     core.info(`Extracting ${fileName}...`);
-    const destCliFile = path.join(cliDir, fileName);
-    fs.copyFileSync(sourceCliFile, destCliFile);
 
     if (isWindows) {
-      // Extract ZIP on Windows
       await exec.exec('powershell', ['-NoProfile', '-Command',
         `Expand-Archive -Path "${destCliFile}" -DestinationPath "${cliDir}"`]);
     } else {
-      // Extract TAR.GZ on Linux/Mac
       await exec.exec('tar', ['-xzf', destCliFile, '-C', cliDir]);
     }
 
     core.info(`Veracode CLI extracted to ${cliDir}`);
-
-    // Clean up temp repo
-    fs.rmSync(tempRepoDir, { recursive: true, force: true });
-
     return cliDir;
   } catch (error) {
     core.error(`Failed to setup Veracode CLI: ${error.message}`);
