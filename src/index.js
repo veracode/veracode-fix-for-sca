@@ -2,7 +2,6 @@ const core = require('@actions/core');
 const fs = require('fs');
 const path = require('path');
 const github = require('@actions/github');
-const setupVeracodeCli = require('./setup-veracode-cli');
 const setupAstGrep = require('./setup-ast-grep');
 const runFixSca = require('./run-fix-sca');
 const runFixSast = require('./run-fix-sast');
@@ -41,11 +40,6 @@ async function main() {
 
     // FNF needs a correlation_id for the callback; without one the run stays in polling mode
     const enableFnf = fnfFeatureFlag === 'true' && !!correlationId;
-
-    // Setup Veracode CLI
-    core.info('Setting up Veracode CLI...');
-    const cliPath = await setupVeracodeCli();
-    process.env.CLI_PATH = cliPath;
 
     // Setup ast-grep
     core.info('Setting up ast-grep...');
