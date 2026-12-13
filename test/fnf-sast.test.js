@@ -124,6 +124,20 @@ test('runFixSast: polling mode sets no FNF env and checks git diff', async () =>
   assert.ok(calls.some((c) => c.cmd === 'git' && c.args.includes('--name-only')));
 });
 
+test('runFixSast: a CWE with no known severity gets the medium emoji', async () => {
+  const runFixSast = require(path.join(SRC, 'run-fix-sast'));
+  const sourceCodeDir = path.join(workspaceDir, 'source-code');
+  fs.writeFileSync(path.join(workspaceDir, 'veracode_artifact_directory', 'results.json'), JSON.stringify({
+    findings: [{ cwe_id: 89 }, { cwe_id: 117, severity: 0 }, { cwe_id: 78, severity: 4 }],
+  }));
+  fs.writeFileSync(path.join(sourceCodeDir, 'sast-fix-report.md'), '• **Successful Fix:** CWE-89 (1) CWE-117 (1) CWE-78 (1)\n');
+  stubExec();
+
+  const { reportContent } = await runFixSast(workspaceDir, '', 'SAST-1', sourceCodeDir);
+
+  assert.ok(reportContent.includes('🟡 CWE-89 (1) 🟡 CWE-117 (1) 🟠 CWE-78 (1)'), reportContent);
+});
+
 test('index: SAST + FNF passes enableFnf/correlationId and skips PR and comment', async () => {
   inputs = { ...inputs, 'fix-sast-params': 'SAST-1', 'fnf-feature-flag': 'true' };
   github.context.payload = { client_payload: { user_config: { correlation_id: CORRELATION_ID } } };

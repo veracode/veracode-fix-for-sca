@@ -39162,7 +39162,7 @@ function buildCweSeverityMap(resultsJson) {
       const cweId = String(finding.cwe_id);
       const severityValue = finding.severity ?? 3;
       if (!map[cweId] || severityValue > map[cweId].value) {
-        map[cweId] = { value: severityValue, label: SEVERITY_LABELS[severityValue] || 'Medium' };
+        map[cweId] = { value: severityValue, label: SEVERITY_LABELS[severityValue] || SEVERITY_LABELS[3] };
       }
     });
   }
