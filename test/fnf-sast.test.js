@@ -162,6 +162,17 @@ test('index: SAST without correlation id keeps polling flow and creates the PR',
   assert.strictEqual(calls.uploadPrComment, 1);
 });
 
+test('index: SAST polling with no changes posts no comment and leaves it to the app', async () => {
+  inputs = { ...inputs, 'fix-sast-params': 'SAST-1' };
+  github.context.payload = { client_payload: { user_config: {} } };
+
+  const calls = await runIndex({ hasChanges: false, reportContent: 'report' });
+
+  assert.strictEqual(calls.createPr, 0);
+  assert.strictEqual(calls.uploadPrComment, 0);
+  assert.strictEqual(fs.readFileSync(path.join(workspaceDir, 'source-code', 'sca-fix-status'), 'utf8'), 'NO_CHANGES_DETECTED');
+});
+
 test('index: SAST with fnf-feature-flag false keeps polling flow', async () => {
   inputs = { ...inputs, 'fix-sast-params': 'SAST-1', 'fnf-feature-flag': 'false' };
   github.context.payload = { client_payload: { user_config: { correlation_id: CORRELATION_ID } } };
