@@ -38949,6 +38949,7 @@ const path = __nccwpck_require__(6928);
 const os = __nccwpck_require__(857);
 const core = __nccwpck_require__(7484);
 const exec = __nccwpck_require__(5236);
+const { FNF_MARKERS } = __nccwpck_require__(5518);
 
 /**
  * Logs a file's exact, unmodified contents inside a collapsible log group.
@@ -39000,7 +39001,7 @@ function logResultsFixIds(resultsFilePath) {
   }
 }
 
-async function runFixSast(workspaceDir, actionPath, fixScaParams, sourceCodeDir) {
+async function runFixSast(workspaceDir, actionPath, fixScaParams, sourceCodeDir, enableFnf = false, correlationId = null) {
   try {
     // Pass the downloaded SAST results from the GitHub workspace to the CLI.
     const resultsFilePath = path.join(workspaceDir, 'veracode_artifact_directory', 'results.json');
@@ -39055,10 +39056,33 @@ async function runFixSast(workspaceDir, actionPath, fixScaParams, sourceCodeDir)
 
     // @actions/exec forwards CLI stdout and stderr to the GitHub Actions log.
     core.info(`Running: ${veracodeBinary} ${args.join(' ')}`);
+
+    // Pass GitHub context via environment variables for fire-and-forget callback
+    const env = { ...process.env };
+    if (enableFnf) {
+      env.FNF_FEATURE_FLAG = 'true';
+      env.CORRELATION_ID = correlationId;
+    }
+
+    let cliOutput = '';
     await exec.exec(veracodeBinary, args, {
-      env: { ...process.env },
+      env: env,
       cwd: sourceCodeDir,
+      listeners: {
+        stdout: (data) => {
+          cliOutput += data.toString();
+        },
+        stderr: (data) => {
+          cliOutput += data.toString();
+        }
+      },
     });
+
+    // Fire-and-forget mode: backend handles job polling, PR creation, etc.
+    if (FNF_MARKERS.some((marker) => cliOutput.includes(marker))) {
+      core.setOutput('run-next-step', 'false');
+      return { hasChanges: false, fireAndForget: true };
+    }
 
     core.info(`CLI execution completed. Checking for changes in source code directory: ${sourceCodeDir}`);
 
@@ -39138,7 +39162,7 @@ function buildCweSeverityMap(resultsJson) {
       const cweId = String(finding.cwe_id);
       const severityValue = finding.severity ?? 3;
       if (!map[cweId] || severityValue > map[cweId].value) {
-        map[cweId] = { value: severityValue, label: SEVERITY_LABELS[severityValue] || 'Medium' };
+        map[cweId] = { value: severityValue, label: SEVERITY_LABELS[severityValue] || SEVERITY_LABELS[3] };
       }
     });
   }
@@ -39181,6 +39205,7 @@ const exec = __nccwpck_require__(5236);
 // Printed by the CLI only in fire-and-forget mode
 const FNF_MARKERS = [
   'Fix for SCA job(s) submitted to backend',
+  'Fix for SAST job(s) submitted to backend',
   'Building GitHubContext for FNF callback',
 ];
 
@@ -39357,6 +39382,7 @@ async function runFixSca(workspaceDir, actionPath, fixScaParams, enableFnf = fal
 }
 
 module.exports = runFixSca;
+module.exports.FNF_MARKERS = FNF_MARKERS;
 
 /***/ }),
 
@@ -40013,7 +40039,10 @@ async function main() {
       }
 
       core.info('Running SAST Fix...');
-      fixOutput = await runFixSast(workspaceDir, actionPath, paramsToUse, sourceCodeDir);
+      fixOutput = await runFixSast(workspaceDir, actionPath, paramsToUse, sourceCodeDir, enableFnf, correlationId);
+      if (fixOutput.fireAndForget) {
+        return;
+      }
       core.info(`SAST Fix Result: hasChanges=${fixOutput.hasChanges}, hasReport=${!!fixOutput.reportContent}`);
     } else {
       try {
@@ -40031,12 +40060,8 @@ async function main() {
 
     if (!fixOutput.hasChanges) {
       core.info('No changes detected. Skipping PR creation.');
+      // veracode-github-app posts the no-changes comment from this status, for SCA and SAST alike
       fs.writeFileSync(statusFilePath, 'NO_CHANGES_DETECTED', null, 2);
-      // For SAST: still post a comment with the fix report so the user sees the outcome
-      // even when no code changes were produced.
-      if (isSastFix && fixOutput.reportContent) {
-        await uploadPrComment(workspaceDir, repository, prNumber, githubToken, githubApiUrl, sourceCodeDir, true);
-      }
       return;
     }
 
