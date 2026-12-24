@@ -40060,8 +40060,12 @@ async function main() {
 
     if (!fixOutput.hasChanges) {
       core.info('No changes detected. Skipping PR creation.');
-      // veracode-github-app posts the no-changes comment from this status, for SCA and SAST alike
       fs.writeFileSync(statusFilePath, 'NO_CHANGES_DETECTED', null, 2);
+      // For SAST: still post a comment with the fix report so the user sees the outcome
+      // even when no code changes were produced.
+      if (isSastFix && fixOutput.reportContent) {
+        await uploadPrComment(workspaceDir, repository, prNumber, githubToken, githubApiUrl, sourceCodeDir, true);
+      }
       return;
     }
 
