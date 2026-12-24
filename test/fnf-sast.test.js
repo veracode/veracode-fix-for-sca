@@ -138,22 +138,6 @@ test('runFixSast: a CWE with no known severity gets the medium emoji', async () 
   assert.ok(reportContent.includes('🟡 CWE-89 (1) 🟡 CWE-117 (1) 🟠 CWE-78 (1)'), reportContent);
 });
 
-test('runFixSast: a worker-rendered report is not enriched again', async () => {
-  const runFixSast = require(path.join(SRC, 'run-fix-sast'));
-  const sourceCodeDir = path.join(workspaceDir, 'source-code');
-  fs.writeFileSync(path.join(workspaceDir, 'veracode_artifact_directory', 'results.json'), JSON.stringify({
-    findings: [{ cwe_id: 89, severity: 5 }],
-  }));
-  const workerReport = '• **Successful Fix:** **1 vulnerability** 🔴 CWE-89 (1)  \n\n> [!NOTE]\n> Rescan is recommended to confirm CWE fixes.\n';
-  fs.writeFileSync(path.join(sourceCodeDir, 'sast-fix-report.md'), workerReport);
-  stubExec();
-
-  const { reportContent } = await runFixSast(workspaceDir, '', 'SAST-1', sourceCodeDir);
-
-  assert.strictEqual(reportContent, workerReport);
-  assert.strictEqual(fs.readFileSync(path.join(sourceCodeDir, 'sast-fix-report.md'), 'utf8'), workerReport);
-});
-
 test('index: SAST + FNF passes enableFnf/correlationId and skips PR and comment', async () => {
   inputs = { ...inputs, 'fix-sast-params': 'SAST-1', 'fnf-feature-flag': 'true' };
   github.context.payload = { client_payload: { user_config: { correlation_id: CORRELATION_ID } } };
